@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: InkTrack API
-  description: REST API for the InkTrack book rating platform. Authentication uses JWT (Bearer token); the user's role (user / moderator / admin) is stored inside the token (claim `role`).
+  description: REST API for the InkTrack book rating platform. Authentication uses JWT (Bearer token); the user's role (user / moderator / admin) is stored inside the token (claim `role`). Collections are paginated (`page`, `per_page`), every resource carries hypermedia `links`, and resources are also reachable through hierarchical URLs (`/genres/{genre_id}/books/{book_id}/reviews/{review_id}`). Access tokens are short-lived (15 min); a long-lived opaque refresh token (7 days, rotated on every use) obtains new ones.
   version: 1.0.0
 servers:
 - url: http://127.0.0.1:8000/api/v1
@@ -30,9 +30,18 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Book'
+                $ref: '#/components/schemas/BookPage'
+        '422':
+          description: Invalid query parameter (e.g. `page=abc`, `per_page=0` or `per_page=1000`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+              example:
+                message: The per page field must be at least 1.
+                errors:
+                  per_page:
+                  - The per page field must be at least 1.
       parameters:
       - name: search
         in: query
@@ -60,6 +69,10 @@ paths:
         schema:
           type: integer
         example: 1
+      - &id004
+        $ref: '#/components/parameters/Page'
+      - &id005
+        $ref: '#/components/parameters/PerPage'
     post:
       tags:
       - Books
@@ -84,6 +97,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Book'
+          headers:
+            Location:
+              description: URL of the created resource
+              schema: &id006
+                type: string
+                format: uri
         '401': &id001
           $ref: '#/components/responses/Unauthorized'
         '403': &id002
@@ -187,9 +206,28 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Genre'
+                $ref: '#/components/schemas/GenrePage'
+        '422':
+          description: Invalid query parameter (e.g. `page=abc`, `per_page=0` or `per_page=1000`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+              example:
+                message: The per page field must be at least 1.
+                errors:
+                  per_page:
+                  - The per page field must be at least 1.
+      parameters:
+      - *id004
+      - *id005
+      - name: search
+        in: query
+        required: false
+        description: Partial, case-insensitive genre name.
+        schema:
+          type: string
+        example: fan
     post:
       tags:
       - Genres
@@ -202,7 +240,8 @@ paths:
             schema:
               $ref: '#/components/schemas/GenreInput'
             example:
-              name: Science Fiction
+              name: Poetry
+              description: Verse and poems.
       responses:
         '201':
           description: Genre created successfully
@@ -210,6 +249,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Genre'
+          headers:
+            Location:
+              description: URL of the created resource
+              schema: *id006
         '401': *id001
         '403': *id002
         '422':
@@ -224,7 +267,7 @@ paths:
       tags:
       - Genres
       summary: Get a genre
-      description: Returns a single genre by ID together with its books. Public.
+      description: Returns a genre with its books and hypermedia links. Public.
       parameters:
       - $ref: '#/components/parameters/Id'
       responses:
@@ -310,9 +353,18 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Review'
+                $ref: '#/components/schemas/ReviewPage'
+        '422':
+          description: Invalid query parameter (e.g. `page=abc`, `per_page=0` or `per_page=1000`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+              example:
+                message: The per page field must be at least 1.
+                errors:
+                  per_page:
+                  - The per page field must be at least 1.
       parameters:
       - name: book_id
         in: query
@@ -326,6 +378,8 @@ paths:
         description: Return only reviews written by this user.
         schema:
           type: integer
+      - *id004
+      - *id005
     post:
       tags:
       - Reviews
@@ -348,6 +402,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Review'
+          headers:
+            Location:
+              description: URL of the created review
+              schema: *id006
         '401': *id001
         '422':
           description: Validation error (unknown book, rating out of range or not in 0.5 steps, or the user has already reviewed this book)
@@ -472,7 +530,7 @@ paths:
       tags:
       - Auth
       summary: Login
-      description: Returns a JWT token; the user's role is stored inside the token.
+      description: Returns a short-lived access JWT (15 min, role inside the token) and a refresh token (7 days).
       requestBody:
         required: true
         content:
@@ -495,6 +553,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Invalid credentials.
         '422':
           description: Validation error
           content:
@@ -521,7 +581,7 @@ paths:
       tags:
       - Auth
       summary: Logout
-      description: Invalidates the current token.
+      description: Puts the access token on the blacklist and revokes the refresh token given in the body (or all refresh tokens of the user if none is given).
       security: *id003
       responses:
         '200':
@@ -531,6 +591,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
         '401': *id001
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutInput'
   /users:
     get:
       tags:
@@ -544,11 +610,23 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/UserPage'
         '401': *id001
         '403': *id002
+        '422':
+          description: Invalid query parameter (e.g. `page=abc`, `per_page=0` or `per_page=1000`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+              example:
+                message: The per page field must be at least 1.
+                errors:
+                  per_page:
+                  - The per page field must be at least 1.
+      parameters:
+      - *id004
+      - *id005
   /users/{id}:
     get:
       tags:
@@ -556,7 +634,7 @@ paths:
       summary: Get a user profile
       description: Public profile (name, role and written reviews; no e-mail). Public.
       parameters:
-      - &id004
+      - &id007
         $ref: '#/components/parameters/Id'
       responses:
         '200':
@@ -577,7 +655,7 @@ paths:
       summary: Update own profile
       description: Updates name, e-mail and/or password. Only the owner of the profile can edit it; role cannot be changed here.
       parameters:
-      - *id004
+      - *id007
       security: *id003
       requestBody:
         required: true
@@ -614,7 +692,7 @@ paths:
       summary: Delete a user
       description: 'Deletes an account (and its reviews). Requires role: **admin**. Administrators cannot delete themselves.'
       parameters:
-      - *id004
+      - *id007
       security: *id003
       responses:
         '200':
@@ -638,7 +716,7 @@ paths:
       summary: Change a user's role
       description: 'Requires role: **admin**. Administrators cannot change their own role. New role is applied to tokens issued after the change.'
       parameters:
-      - *id004
+      - *id007
       security: *id003
       requestBody:
         required: true
@@ -669,6 +747,371 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidationError'
+  /genres/{genre_id}/books:
+    get:
+      tags:
+      - Books
+      summary: Get books of a genre
+      description: Paginated books of one genre. Public. 404 if the genre does not exist.
+      parameters:
+      - $ref: '#/components/parameters/GenreId'
+      - *id004
+      - *id005
+      responses:
+        '200':
+          description: Page of books
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookPage'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Genre not found
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+    post:
+      tags:
+      - Books
+      summary: Create a book in a genre
+      description: 'The genre comes from the URL (`genre_id` in the body is ignored). Requires role: **admin**.'
+      parameters:
+      - $ref: '#/components/parameters/GenreId'
+      security: &id008
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookInput'
+            example:
+              title: The Silmarillion
+              author: J. R. R. Tolkien
+              description: Myths of the First Age.
+      responses:
+        '201':
+          description: Book created
+          headers:
+            Location:
+              schema: *id006
+              description: Nested URL of the new book
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '401': &id009
+          $ref: '#/components/responses/Unauthorized'
+        '403': &id010
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Genre not found
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+  /genres/{genre_id}/books/{book_id}:
+    get:
+      tags:
+      - Books
+      summary: Get a book of a genre
+      description: 'Hierarchical URL: the book must belong to the genre, otherwise 404. Public.'
+      parameters:
+      - $ref: '#/components/parameters/GenreId'
+      - $ref: '#/components/parameters/BookId'
+      responses:
+        '200':
+          description: The book
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookDetail'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Book not found
+    put:
+      tags:
+      - Books
+      summary: Update a book of a genre
+      description: 'Hierarchical URL: the book must belong to the genre, otherwise 404. Requires role: **admin**.'
+      parameters:
+      - $ref: '#/components/parameters/GenreId'
+      - $ref: '#/components/parameters/BookId'
+      security: *id008
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookInput'
+      responses:
+        '200':
+          description: Book updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '401': *id009
+        '403': *id010
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Book not found
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+    delete:
+      tags:
+      - Books
+      summary: Delete a book of a genre
+      description: 'Hierarchical URL: the book must belong to the genre, otherwise 404. Requires role: **admin**.'
+      parameters:
+      - $ref: '#/components/parameters/GenreId'
+      - $ref: '#/components/parameters/BookId'
+      security: *id008
+      responses:
+        '200':
+          description: Book deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResponse'
+        '401': *id009
+        '403': *id010
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Book not found
+  /genres/{genre_id}/books/{book_id}/reviews:
+    get:
+      tags:
+      - Reviews
+      summary: Get reviews of a book
+      description: Paginated reviews of one book in one genre. Public.
+      parameters:
+      - &id011
+        $ref: '#/components/parameters/GenreId'
+      - &id012
+        $ref: '#/components/parameters/BookId'
+      - *id004
+      - *id005
+      responses:
+        '200':
+          description: Page of reviews
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewPage'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Book not found
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+    post:
+      tags:
+      - Reviews
+      summary: Create a review for a book
+      description: The book comes from the URL, the author from the token. Requires any logged in user.
+      parameters:
+      - *id011
+      - *id012
+      security: *id008
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewCreate'
+            example:
+              rating: 4.5
+              comment: Great book.
+      responses:
+        '201':
+          description: Review created
+          headers:
+            Location:
+              schema: *id006
+              description: Nested URL of the new review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '401': *id009
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Book not found
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+  /genres/{genre_id}/books/{book_id}/reviews/{review_id}:
+    get:
+      tags:
+      - Reviews
+      summary: Get a review of a book
+      description: Review must belong to the book, the book to the genre. Public.
+      parameters: &id013
+      - *id011
+      - *id012
+      - $ref: '#/components/parameters/ReviewId'
+      responses:
+        '200':
+          description: The review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Review not found
+    put:
+      tags:
+      - Reviews
+      summary: Update a review of a book
+      description: Only the author can edit.
+      parameters: *id013
+      security: *id008
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewUpdate'
+      responses:
+        '200':
+          description: Review updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+        '401': *id009
+        '403': *id010
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Review not found
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+    delete:
+      tags:
+      - Reviews
+      summary: Delete a review of a book
+      description: Allowed for the author, moderators and administrators.
+      parameters: *id013
+      security: *id008
+      responses:
+        '200':
+          description: Review deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResponse'
+        '401': *id009
+        '403': *id010
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+              example:
+                message: Review not found
+  /auth/refresh:
+    post:
+      tags:
+      - Auth
+      summary: Refresh tokens
+      description: Exchanges a valid refresh token for a new access token **and** a new refresh token (rotation). The role in the new access token is re-read from the database, so role changes take effect here. Re-using an already used/revoked refresh token revokes all refresh tokens of that user (theft detection) and returns 401. Public.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshInput'
+            example:
+              refresh_token: 85f897ee3211b7dcb91f3a6e183e6144b65a67355fb5ebb4f64646c5e7f328af
+      responses:
+        '200':
+          description: New token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: Unknown, expired, revoked or already used refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Invalid refresh token.
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
 components:
   parameters:
     Id:
@@ -679,6 +1122,49 @@ components:
       schema:
         type: integer
         example: 1
+    GenreId:
+      name: genre_id
+      in: path
+      required: true
+      description: Genre ID
+      schema:
+        type: integer
+        example: 1
+    BookId:
+      name: book_id
+      in: path
+      required: true
+      description: Book ID (must belong to the genre)
+      schema:
+        type: integer
+        example: 1
+    ReviewId:
+      name: review_id
+      in: path
+      required: true
+      description: Review ID (must belong to the book)
+      schema:
+        type: integer
+        example: 1
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Page number (integer >= 1).
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PerPage:
+      name: per_page
+      in: query
+      required: false
+      description: Items per page (1-100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
   schemas:
     BookInput:
       type: object
@@ -725,6 +1211,8 @@ components:
             format: date-time
           genre:
             $ref: '#/components/schemas/Genre'
+          links:
+            $ref: '#/components/schemas/Links'
     GenreInput:
       type: object
       required:
@@ -734,6 +1222,10 @@ components:
           type: string
           maxLength: 255
           example: Fantasy
+        description:
+          type: string
+          nullable: true
+          example: Stories set in imaginary worlds with magic and epic quests.
     Genre:
       type: object
       required:
@@ -752,6 +1244,12 @@ components:
         updated_at:
           type: string
           format: date-time
+        description:
+          type: string
+          nullable: true
+          example: Stories set in imaginary worlds with magic and epic quests.
+        links:
+          $ref: '#/components/schemas/Links'
     GenreWithBooks:
       allOf:
       - $ref: '#/components/schemas/Genre'
@@ -796,6 +1294,8 @@ components:
           $ref: '#/components/schemas/UserSummary'
         book:
           $ref: '#/components/schemas/Book'
+        links:
+          $ref: '#/components/schemas/Links'
     User:
       type: object
       properties:
@@ -822,6 +1322,8 @@ components:
         updated_at:
           type: string
           format: date-time
+        links:
+          $ref: '#/components/schemas/Links'
     DeleteResponse:
       type: object
       required:
@@ -908,8 +1410,10 @@ components:
       type: object
       required:
       - access_token
+      - refresh_token
       - token_type
       - expires_in
+      - refresh_expires_in
       - user
       properties:
         access_token:
@@ -922,9 +1426,17 @@ components:
         expires_in:
           type: integer
           description: Seconds
-          example: 3600
+          example: 900
         user:
           $ref: '#/components/schemas/User'
+        refresh_token:
+          type: string
+          description: 'Opaque random token (64 hex chars). Single use: replaced on every refresh.'
+          example: 85f897ee3211b7dcb91f3a6e183e6144b65a67355fb5ebb4f64646c5e7f328af
+        refresh_expires_in:
+          type: integer
+          description: Seconds
+          example: 604800
     UserUpdateInput:
       type: object
       properties:
@@ -1014,6 +1526,8 @@ components:
               type: string
             author:
               type: string
+        links:
+          $ref: '#/components/schemas/Links'
     BookDetail:
       allOf:
       - $ref: '#/components/schemas/Book'
@@ -1043,6 +1557,157 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ReviewWithBook'
+        links:
+          $ref: '#/components/schemas/Links'
+    Links:
+      type: object
+      description: Hypermedia links (HATEOAS).
+      additionalProperties: *id006
+      example:
+        self: http://127.0.0.1:8000/api/v1/genres/1
+        books: http://127.0.0.1:8000/api/v1/genres/1/books
+    PageMeta:
+      type: object
+      required:
+      - current_page
+      - per_page
+      - total
+      - last_page
+      properties:
+        current_page:
+          type: integer
+          example: 1
+        per_page:
+          type: integer
+          example: 10
+        total:
+          type: integer
+          example: 12
+        last_page:
+          type: integer
+          example: 2
+    PageLinks:
+      type: object
+      properties:
+        self:
+          type: string
+          format: uri
+          nullable: true
+        first:
+          type: string
+          format: uri
+          nullable: true
+        prev:
+          type: string
+          format: uri
+          nullable: true
+        next:
+          type: string
+          format: uri
+          nullable: true
+        last:
+          type: string
+          format: uri
+          nullable: true
+      example:
+        self: http://127.0.0.1:8000/api/v1/books?page=1&per_page=10
+        first: http://127.0.0.1:8000/api/v1/books?page=1&per_page=10
+        prev: null
+        next: http://127.0.0.1:8000/api/v1/books?page=2&per_page=10
+        last: http://127.0.0.1:8000/api/v1/books?page=2&per_page=10
+    GenrePage:
+      type: object
+      required:
+      - data
+      - meta
+      - links
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Genre'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+        links:
+          $ref: '#/components/schemas/PageLinks'
+      example:
+        data:
+        - id: 1
+          name: Fantasy
+          description: Stories set in imaginary worlds with magic and epic quests.
+          links:
+            self: http://127.0.0.1:8000/api/v1/genres/1
+            books: http://127.0.0.1:8000/api/v1/genres/1/books
+            collection: http://127.0.0.1:8000/api/v1/genres
+        meta:
+          current_page: 1
+          per_page: 10
+          total: 6
+          last_page: 1
+        links:
+          self: http://127.0.0.1:8000/api/v1/genres?page=1&per_page=10
+          first: http://127.0.0.1:8000/api/v1/genres?page=1&per_page=10
+          prev: null
+          next: null
+          last: http://127.0.0.1:8000/api/v1/genres?page=1&per_page=10
+    BookPage:
+      type: object
+      required:
+      - data
+      - meta
+      - links
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Book'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+        links:
+          $ref: '#/components/schemas/PageLinks'
+    ReviewPage:
+      type: object
+      required:
+      - data
+      - meta
+      - links
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Review'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+        links:
+          $ref: '#/components/schemas/PageLinks'
+    UserPage:
+      type: object
+      required:
+      - data
+      - meta
+      - links
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+        links:
+          $ref: '#/components/schemas/PageLinks'
+    RefreshInput:
+      type: object
+      required:
+      - refresh_token
+      properties:
+        refresh_token:
+          type: string
+    LogoutInput:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          description: Optional. Without it all refresh tokens of the user are revoked.
   securitySchemes:
     bearerAuth:
       type: http

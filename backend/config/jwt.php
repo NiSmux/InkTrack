@@ -101,7 +101,7 @@ return [
     |
     */
 
-    'ttl' => env('JWT_TTL', 60),
+    'ttl' => env('JWT_TTL', 15),
 
     /*
     |--------------------------------------------------------------------------
@@ -297,5 +297,18 @@ return [
         'storage' => Tymon\JWTAuth\Providers\Storage\Illuminate::class,
 
     ],
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Refresh token TTL (minutes)
+    |--------------------------------------------------------------------------
+    |
+    | Access JWT galioja trumpai (JWT_TTL), o refresh žetonas (saugomas DB)
+    | ilgiau, kad naudotojui nereikėtų nuolat prisijungti iš naujo.
+    |
+    */
+
+    'refresh_token_ttl' => (int) env('REFRESH_TOKEN_TTL', 10080),
 
 ];
